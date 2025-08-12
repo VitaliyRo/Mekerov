@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Miro: RU-EN Stickers</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- SDK v2 -->
+  <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; margin: 16px; }
+    textarea { width: 100%; height: 160px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .controls { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+    button { padding: 10px 14px; cursor: pointer; }
+    label { font-size: 14px; }
+    small { color: #666; }
+  </style>
+</head>
+<body>
+  <h2>Создать колонки стикеров: Русский ↔ English</h2>
+
+  <div class="row">
+    <div>
+      <label>Русские слова (по одному на строку)</label>
+      <textarea id="ru" placeholder="собака&#10;кошка&#10;дом"></textarea>
+      <small>или вставь пары вида: <code>собака — dog</code> (см. ниже)</small>
+    </div>
+    <div>
+      <label>Английские слова (по одному на строку)</label>
+      <textarea id="en" placeholder="dog&#10;cat&#10;house"></textarea>
+    </div>
+  </div>
+
+  <div class="controls">
+    <label><input type="checkbox" id="usePairs" /> У меня один список с парами «ru — en»</label>
+    <label>Разделитель пар:
+      <input type="text" id="sep" value="—" style="width:3em;text-align:center" />
+    </label>
+    <label>Интервал по вертикали (dp):
+      <input type="number" id="gap" value="260" style="width:6em" />
+    </label>
+    <label>Смещение колонок (dp от центра):
+      <input type="number" id="dx" value="450" style="width:6em" />
+    </label>
+    <label><input type="checkbox" id="shuffleRight" checked /> Перемешать правую колонку</label>
+  </div>
+
+  <div class="controls">
+    <button id="btnCreate">Create stickers</button>
+    <button id="btnClear">Очистить поля</button>
+  </div>
+
+  <script type="module">
+    await miro.onReady();
+
+    const ruEl = document.getElementById('ru');
+    const enEl = document.getElementById('en');
+    const usePairsEl = document.getElementById('usePairs');
+    const sepEl = document.getElementById('sep');
+    const gapEl = document.getElementById('gap');
+    const dxEl = document.getElementById('dx');
+    const shuffleRightEl = document.getElementById('shuffleRight');
+
+    document.getElementById('btnClear').addEventListener('click', () => {
+      ruEl.value = ''; enEl.value = '';
+    });
+
+    document.getElementById('btnCreate').addEventListener('click', async () => {
+      // 1) Собираем списки
+      let ruList = [];
+      let enList = [];
+
+      if (usePairsEl.checked) {
+        const sep = sepEl.value || '—';
+        const lines = (ruEl.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        for (const line of lines) {
+          const parts = line.split(sep);
+          if (parts.length >= 2) {
+            ruList.push(parts[0].trim());
+            enList.push(parts.slice(1).join(sep).trim());
+          }
+        }
+      } else {
+        ruList = (ruEl.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        enList = (enEl.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      }
+
+      if (!ruList.length || !enList.length) {
+        alert('Заполни хотя бы один список (или пары).');
+        return;
+      }
+
+      // 2) Выравниваем длины (по минимальной)
+      const n = Math.min(ruList.length, enList.length);
+      ruList = ruList.slice(0, n);
+      enList = enList.slice(0, n);
+
+      // 3) Перемешиваем правую колонку (по желанию)
+      if (shuffleRightEl.checked) {
+        enList = enList
+          .map(v => ({ v, r: Math.random() }))
+          .sort((a, b) => a.r - b.r)
+          .map(o => o.v);
+      }
+
+      // 4) Координаты относительно текущего вьюпорта
+      const vp = await miro.board.viewport.get(); // {x,y,width,height}
+      const centerX = vp.x + vp.width / 2;
+      const centerY = vp.y + vp.height / 2;
+
+      const gap = Number(gapEl.value) || 260; // вертикальный шаг в dp
+      const dx = Number(dxEl.value) || 450;   // отступ колонок от центра
+
+      const leftX  = centerX - dx;
+      const rightX = centerX + dx;
+      const startY = centerY - ((n - 1) * gap) / 2; // красиво по центру
+
+      // 5) Создаём пачкой стикеры в обеих колонках
+      const itemsPayload = [];
+      for (let i = 0; i < n; i++) {
+        const y = startY + i * gap;
+
+        itemsPayload.push({
+          type: 'sticky_note',
+          content: `<p>${escapeHtml(ruList[i])}</p>`,
+          x: leftX, y,
+          shape: 'rectangle',
+          style: { fillColor: 'light_yellow', textAlign: 'center', textAlignVertical: 'middle' },
+          width: 350
+        });
+
+        itemsPayload.push({
+          type: 'sticky_note',
+          content: `<p>${escapeHtml(enList[i])}</p>`,
+          x: rightX, y,
+          shape: 'rectangle',
+          style: { fillColor: 'light_blue', textAlign: 'center', textAlignVertical: 'middle' },
+          width: 350
+        });
+      }
+
+      // SDK v2 позволяет создавать по одному; создадим последовательно
+      for (const it of itemsPayload) {
+        await miro.board.createStickyNote({
+          content: it.content,
+          x: it.x, y: it.y,
+          shape: it.shape,
+          style: it.style,
+          width: it.width
+        });
+      }
+
+      // 6) Подлетим камерой к зоне упражнений
+      // Можно приблизиться к диапазону, но для простоты — к последнему элементу:
+      // (либо оставь как есть)
+      alert(`Готово! Создано ${n*2} стикеров.`);
+    });
+
+    function escapeHtml(s) {
+      return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    }
+  </script>
+</body>
+</html>
